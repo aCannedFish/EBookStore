@@ -199,9 +199,28 @@ export function fetchMyPurchaseStats(userId, filters = {}) {
   return request(`/api/v1/stats/my/${encodeURIComponent(userId)}${buildQuery(filters)}`);
 }
 
-/** 调用 Neo4j 图谱推荐接口，返回当前用户的 1~2 度好友在读推荐图书列表。 */
-export function fetchRecommendedBooks(limit = 8) {
-  return request(`/api/recommend/books${buildQuery({ limit })}`);
+/** 调用 Neo4j 图谱推荐接口，返回当前用户（或管理员指定的目标用户）的 1~2 度好友在读推荐图书列表。 */
+export function fetchRecommendedBooks(limit = 8, username) {
+  return request(`/api/recommend/books${buildQuery({ limit, username })}`);
+}
+
+/** 读取当前登录用户的 1 度好友、2 度推荐好友与可添加用户列表。 */
+export function fetchSocialCircle() {
+  return request("/api/recommend/social");
+}
+
+/** 将指定真实账号添加为当前登录用户的 1 度书友。 */
+export function addFriend(targetUsername) {
+  return request(`/api/recommend/friends/${encodeURIComponent(targetUsername)}`, {
+    method: "POST"
+  });
+}
+
+/** 解除当前登录用户与指定书友之间的 1 度好友关系。 */
+export function removeFriend(targetUsername) {
+  return request(`/api/recommend/friends/${encodeURIComponent(targetUsername)}`, {
+    method: "DELETE"
+  });
 }
 
 /** 调用 Milvus 向量语义检索接口，支持自然语言描述与分类/最高价格标量过滤。 */

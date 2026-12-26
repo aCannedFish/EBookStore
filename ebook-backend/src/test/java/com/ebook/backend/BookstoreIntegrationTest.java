@@ -74,7 +74,7 @@ class BookstoreIntegrationTest {
     void loginIgnoresOldTokensButStillRequiresCorrectPassword() {
         for (String stale : java.util.List.of("invalid-token", expiredToken())) {
             var login = call(HttpMethod.POST, "/api/v1/users/login", stale,
-                    Map.of("username", "DefaultUser", "password", "123456"));
+                    Map.of("username", "用户A", "password", "A123456"));
             assertThat(login.getStatusCode()).isEqualTo(HttpStatus.OK);
             String fresh = login.getBody().get("accessToken").asText();
             assertThat(call(HttpMethod.GET, "/api/v1/users/me", fresh, null)
@@ -83,7 +83,7 @@ class BookstoreIntegrationTest {
                     .getStatusCode()).isEqualTo(HttpStatus.UNAUTHORIZED);
         }
         var wrongPassword = call(HttpMethod.POST, "/api/v1/users/login", "invalid-token",
-                Map.of("username", "DefaultUser", "password", "wrong-password"));
+                Map.of("username", "用户A", "password", "wrong-password"));
         assertThat(wrongPassword.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(wrongPassword.getBody().get("message").asText()).isEqualTo("invalid username or password");
     }
@@ -92,7 +92,7 @@ class BookstoreIntegrationTest {
     void registrationWithOldTokenReachesAccountValidation() {
         // 使用现有用户名触发业务校验，不在测试或实际数据库中留下新增账号。
         var response = call(HttpMethod.POST, "/api/v1/users/register", expiredToken(),
-                Map.of("username", "DefaultUser", "password", "123456", "email", "login-regression@example.com"));
+                Map.of("username", "用户A", "password", "A123456", "email", "login-regression@example.com"));
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
         assertThat(response.getBody().get("message").asText()).isEqualTo("username already exists");
     }
@@ -100,7 +100,7 @@ class BookstoreIntegrationTest {
     @Test
     void missingAndTamperedTokensAreRejectedWithoutCreatingSession() {
         assertThat(call(HttpMethod.GET, "/api/v1/books/1", null, null).getStatusCode().value()).isEqualTo(401);
-        String jwt = token("DefaultUser", "123456");
+        String jwt = token("用户A", "A123456");
         String[] parts = jwt.split("\\.");
         String forged = parts[0] + "." + parts[1] + "." + (parts[2].startsWith("A") ? "B" : "A") + parts[2].substring(1);
         assertThat(call(HttpMethod.GET, "/api/v1/books/1", forged, null).getStatusCode().value()).isEqualTo(401);
@@ -116,7 +116,7 @@ class BookstoreIntegrationTest {
 
     @Test
     void paginationAndFiltersMatchTheContract() {
-        String jwt = token("DefaultUser", "123456");
+        String jwt = token("用户A", "A123456");
         var page = call(HttpMethod.GET, "/api/v1/books?page=0&size=2", jwt, null);
         assertThat(page.getBody().get("items").size()).isEqualTo(2);
         assertThat(page.getBody().get("totalElements").asInt()).isGreaterThanOrEqualTo(10);
@@ -132,7 +132,7 @@ class BookstoreIntegrationTest {
 
     @Test
     void cannotForgeAnAdministratorOrAnotherUser() {
-        String jwt = token("DefaultUser", "123456");
+        String jwt = token("用户A", "A123456");
         assertThat(call(HttpMethod.GET, "/api/v1/cart/1", jwt, null).getStatusCode().value()).isEqualTo(403);
         assertThat(call(HttpMethod.GET, "/api/v1/users/admin/all?operatorId=1", jwt, null).getStatusCode().value()).isEqualTo(403);
         assertThat(call(HttpMethod.PATCH, "/api/v1/books/1/stock?operatorId=1", jwt, Map.of("stockQty", 5)).getStatusCode().value()).isEqualTo(403);
@@ -170,7 +170,7 @@ class BookstoreIntegrationTest {
 
     @Test
     void virtualThreadsHandleTwoHundredConcurrentDatabaseQueries() throws Exception {
-        String jwt = token("DefaultUser", "123456");
+        String jwt = token("用户A", "A123456");
         var runtime = rest.getForEntity(url("/api/v1/runtime"), JsonNode.class);
         assertThat(runtime.getBody().get("javaVersion").asText()).startsWith("21.");
         assertThat(runtime.getBody().get("requestThreadVirtual").asBoolean()).isTrue();
@@ -194,7 +194,7 @@ class BookstoreIntegrationTest {
     @Test
     void neo4jFriendRecommendationsMatchMultiHopAndFilterPurchasedBooks() {
         assertThat(call(HttpMethod.GET, "/api/recommend/books", null, null).getStatusCode().value()).isEqualTo(401);
-        String jwt = token("DefaultUser", "123456");
+        String jwt = token("用户A", "A123456");
         assertThat(call(HttpMethod.GET, "/api/recommend/books?username=admin", jwt, null).getStatusCode().value())
                 .isEqualTo(403);
         var response = call(HttpMethod.GET, "/api/recommend/books?limit=10", jwt, null);
@@ -206,7 +206,7 @@ class BookstoreIntegrationTest {
         assertThat(items.get(0).get("friendPurchaseCount").asLong()).isEqualTo(4L);
         var ids = new ArrayList<Long>();
         items.forEach(item -> ids.add(item.get("bookId").asLong()));
-        // DefaultUser 已购图书 (1, 2, 4) 与 3 度好友独占图书 (36) 不应出现在推荐中。
+        // 用户A 已购图书 (1, 2, 4) 与 3 度好友独占图书 (36) 不应出现在推荐中。
         assertThat(ids).doesNotContain(1L, 2L, 4L, 36L);
     }
 
@@ -214,7 +214,7 @@ class BookstoreIntegrationTest {
     void milvusSemanticSearchRecallsZeroOverlapBooksAndAppliesMetadataFilter() {
         assertThat(call(HttpMethod.GET, "/api/books/semantic-search?query=test", null, null)
                 .getStatusCode().value()).isEqualTo(401);
-        String jwt = token("DefaultUser", "123456");
+        String jwt = token("用户A", "A123456");
 
         String zeroOverlapQuery = java.net.URLEncoder.encode(
                 "怎么写好代码让程序更干净更容易维护和改进", java.nio.charset.StandardCharsets.UTF_8);

@@ -29,14 +29,14 @@ class UserServiceImplTest {
     @Test
     void login_rejectsDisabledUser() {
         User user = new User();
-        user.setUsername("DefaultUser");
-        user.setPassword("123456");
+        user.setUsername("用户A");
+        user.setPassword("A123456");
         user.setEnabled(false);
-        when(userRepository.findByUsername("DefaultUser")).thenReturn(Optional.of(user));
+        when(userRepository.findByUsername("用户A")).thenReturn(Optional.of(user));
 
         UserLoginRequest request = new UserLoginRequest();
-        request.setUsername("DefaultUser");
-        request.setPassword("123456");
+        request.setUsername("用户A");
+        request.setPassword("A123456");
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> userService.login(request));
         assertEquals("您的账号已经被禁用", ex.getMessage());

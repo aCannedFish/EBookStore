@@ -92,6 +92,28 @@ public class BookCache {
         }
     }
 
+    /** 清空全部图书详情缓存键，返回实际删除的数量。 */
+    public long invalidateAll() {
+        if (!enabled) {
+            return 0L;
+        }
+        var keys = redis.keys(keyPrefix() + "*");
+        if (keys == null || keys.isEmpty()) {
+            return 0L;
+        }
+        Long deleted = redis.delete(keys);
+        return deleted == null ? 0L : deleted;
+    }
+
+    /** 统计当前 Redis 中缓存的图书详情键数量。 */
+    public long cachedKeyCount() {
+        if (!enabled) {
+            return 0L;
+        }
+        var keys = redis.keys(keyPrefix() + "*");
+        return keys == null ? 0L : keys.size();
+    }
+
     /** 返回本实例的详情查库次数、有效值和空值命中次数，供压测前后比较。 */
     public Map<String, Object> metrics() {
         return Map.of(
@@ -109,6 +131,10 @@ public class BookCache {
 
     /** 把书目主键映射到 Redis 的 ebook:book: 命名空间。 */
     private String key(Long id) {
-        return "ebook:book:" + id;
+        return keyPrefix() + id;
+    }
+
+    private String keyPrefix() {
+        return "ebook:book:";
     }
 }

@@ -1,12 +1,14 @@
 package com.ebook.backend.architecture;
 
 import com.ebook.backend.dto.OrderResponse;
+import com.ebook.backend.recommend.SocialGraphService;
 import com.ebook.backend.repository.CartItemRepository;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import org.apache.kafka.clients.admin.NewTopic;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -38,6 +40,7 @@ public class OrderEvents {
     private final OrderCenterClient center;
     private final CartItemRepository carts;
     private final TransactionTemplate transaction;
+    private final SocialGraphService socialGraphService;
     private final long delay;
     private final Map<String, CopyOnWriteArrayList<SseEmitter>> listeners =
             new ConcurrentHashMap<>();
@@ -50,6 +53,7 @@ public class OrderEvents {
             OrderCenterClient center,
             CartItemRepository carts,
             PlatformTransactionManager manager,
+            ObjectProvider<SocialGraphService> socialGraphProvider,
             @Value("${app.orders.consumer-delay-ms}") long delay) {
         this.kafka = kafka;
         this.db = db;
@@ -57,6 +61,7 @@ public class OrderEvents {
         this.center = center;
         this.carts = carts;
         this.transaction = new TransactionTemplate(manager);
+        this.socialGraphService = socialGraphProvider.getIfAvailable();
         this.delay = delay;
     }
 
@@ -106,6 +111,11 @@ public class OrderEvents {
         try {
             Thread.sleep(delay);
             OrderResponse order = center.place(command);
+            if (socialGraphService != null && command.items() != null) {
+                socialGraphService.syncPurchases(
+                        command.username(),
+                        command.items().stream().map(OrderCommand.Line::bookId).toList());
+            }
             if (command.fromCart()) {
                 clearPurchasedItems(command);
             }

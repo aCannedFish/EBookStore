@@ -10,6 +10,14 @@ export default defineConfig({
         target: "http://127.0.0.1:8080",
         changeOrigin: true
       },
+      "/internal": {
+        target: "http://127.0.0.1:8080",
+        changeOrigin: true
+      },
+      "/v3/api-docs": {
+        target: "http://127.0.0.1:8080",
+        changeOrigin: true
+      },
       // 客服助手由 Python Agent 提供。开发时走这里的代理转发，
       // 前端就用同源请求，不必依赖后端的 CORS 配置。
       "/assistant-api": {

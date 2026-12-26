@@ -6,11 +6,14 @@ import com.ebook.backend.dto.UserRegisterRequest;
 import com.ebook.backend.dto.UserResponse;
 import com.ebook.backend.entity.User;
 import com.ebook.backend.exception.ResourceNotFoundException;
+import com.ebook.backend.recommend.SocialGraphService;
 import com.ebook.backend.repository.UserRepository;
 import com.ebook.backend.service.UserService;
 import com.ebook.backend.service.support.AdminGuard;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -20,9 +23,19 @@ import org.springframework.stereotype.Service;
 public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
+    private final SocialGraphService socialGraphService;
 
     public UserServiceImpl(UserRepository userRepository) {
         this.userRepository = userRepository;
+        this.socialGraphService = null;
+    }
+
+    @Autowired
+    public UserServiceImpl(
+            UserRepository userRepository,
+            ObjectProvider<SocialGraphService> socialGraphProvider) {
+        this.userRepository = userRepository;
+        this.socialGraphService = socialGraphProvider == null ? null : socialGraphProvider.getIfAvailable();
     }
 
     @Override
@@ -43,7 +56,11 @@ public class UserServiceImpl implements UserService {
         user.setLevel("普通用户");
         user.setEnabled(true);
 
-        return toResponse(userRepository.save(user));
+        User saved = userRepository.save(user);
+        if (socialGraphService != null) {
+            socialGraphService.syncUser(saved.getUsername(), saved.getUsername());
+        }
+        return toResponse(saved);
     }
 
     @Override
@@ -71,6 +88,7 @@ public class UserServiceImpl implements UserService {
         User user = userRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("user not found: " + id));
 
+        String oldUsername = user.getUsername();
         Optional<User> byUsername = userRepository.findByUsername(request.getUsername());
         if (byUsername.isPresent() && !byUsername.get().getId().equals(id)) {
             throw new IllegalArgumentException("username already exists");
@@ -85,7 +103,11 @@ public class UserServiceImpl implements UserService {
         user.setEmail(request.getEmail());
         user.setSignature(request.getSignature() == null ? "" : request.getSignature());
 
-        return toResponse(userRepository.save(user));
+        User saved = userRepository.save(user);
+        if (socialGraphService != null && !oldUsername.equals(saved.getUsername())) {
+            socialGraphService.renameUser(oldUsername, saved.getUsername());
+        }
+        return toResponse(saved);
     }
 
     @Override

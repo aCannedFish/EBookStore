@@ -5,24 +5,33 @@ import com.ebook.backend.security.CurrentUser;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import java.util.List;
+import java.util.Map;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 基于 Neo4j 社交图谱提供“好友在读 / 猜你喜欢”图书推荐接口。 */
+/** 基于 Neo4j 社交图谱提供“好友在读 / 猜你喜欢”图书推荐与好友关系管理接口。 */
 @RestController
 @Validated
 @RequestMapping("/api/recommend")
 public class RecommendController {
 
     private final RecommendService recommendService;
+    private final SocialGraphService socialGraphService;
     private final CurrentUser currentUser;
 
-    public RecommendController(RecommendService recommendService, CurrentUser currentUser) {
+    public RecommendController(
+            RecommendService recommendService,
+            SocialGraphService socialGraphService,
+            CurrentUser currentUser) {
         this.recommendService = recommendService;
+        this.socialGraphService = socialGraphService;
         this.currentUser = currentUser;
     }
 
@@ -39,5 +48,23 @@ public class RecommendController {
             throw new AccessDeniedException("不能查询其他用户的推荐列表");
         }
         return recommendService.recommendForUser(targetUsername, limit);
+    }
+
+    /** 查询当前登录用户的 1 度好友、2 度推荐好友与可添加用户。 */
+    @GetMapping("/social")
+    public Map<String, Object> socialCircle() {
+        return socialGraphService.getSocialCircle(currentUser.principal().username());
+    }
+
+    /** 将指定真实账号添加为当前登录用户的 1 度书友。 */
+    @PostMapping("/friends/{targetUsername}")
+    public Map<String, Object> addFriend(@PathVariable String targetUsername) {
+        return socialGraphService.addFriend(currentUser.principal().username(), targetUsername);
+    }
+
+    /** 解除当前登录用户与指定书友之间的 1 度好友关系。 */
+    @DeleteMapping("/friends/{targetUsername}")
+    public Map<String, Object> removeFriend(@PathVariable String targetUsername) {
+        return socialGraphService.removeFriend(currentUser.principal().username(), targetUsername);
     }
 }

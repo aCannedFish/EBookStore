@@ -17,12 +17,14 @@ import {
   submitOrder,
   watchOrder,
 } from "../api/orderApi";
+import ApiSpecPanel from "../components/ApiSpecPanel";
+import OpsGraphPanel from "../components/OpsGraphPanel";
+import OpsOverviewPanel from "../components/OpsOverviewPanel";
 import { ensureBooksLoaded } from "../data/appStore";
 import { requireAdminSnapshot } from "../routes/authRouteHandlers";
-import { ApiDesignPanel } from "./ApiDesignPage";
 import "./OperationsPage.css";
 
-/** 先核验管理员身份，再读取书目、缓存计数和限流配置作为演示初始值。 */
+/** 先核验管理员身份，再读取书目、缓存计数和限流配置作为测试初始值。 */
 export async function operationsLoader() {
   requireAdminSnapshot();
   const books = await ensureBooksLoaded();
@@ -51,14 +53,15 @@ function eventDisplay(event) {
   };
 }
 
-/** 管理员在原书城中检查真实订单回调、跨库状态、缓存、MySQL 执行计划与接口设计。 */
+/** 管理员系统运维工作台：服务总览、Neo4j 图谱关系、链路与缓存测试、OpenAPI 接口规约。 */
 export default function OperationsPage() {
   const { books, state, stateError } = useLoaderData();
   const location = useLocation();
   const navigate = useNavigate();
+  const [localTab, setLocalTab] = useState("overview");
   const activeTab = location.pathname.startsWith("/contract")
-    ? "contract"
-    : "operations";
+    ? "spec"
+    : localTab;
 
   const [bookId, setBookId] = useState(Number(books[0]?.id));
   const [accepted, setAccepted] = useState(null);
@@ -99,7 +102,6 @@ export default function OperationsPage() {
       await sleep(1100);
       await fetchArchitecture(`/cache/${bookId}`, { method: "DELETE" });
       await fetchArchitecture("/cache/999999999", { method: "DELETE" });
-      // 两个键已清除。用读取前后的累计计数之差验证本轮四次请求实际查库几次。
       const before = await fetchArchitecture();
       const responses = [];
       for (const id of [bookId, bookId, 999999999, 999999999]) {
@@ -123,7 +125,6 @@ export default function OperationsPage() {
       const responses = await Promise.all(
         Array.from({ length: 40 }, () => probeDetail(bookId)),
       );
-      // 按实际状态计数，跨统计窗口时允许的请求数可能变化。
       const counts = responses.reduce(
         (result, response) => ({
           ...result,
@@ -152,11 +153,16 @@ export default function OperationsPage() {
     }
   }
 
-  const operationsContent = (
+  const okCount = pressure?.counts?.[200] || 0;
+  const limitCount = pressure?.counts?.[429] || 0;
+  const okPct = pressure ? Math.round((okCount / pressure.concurrentRequests) * 100) : 0;
+
+  const testsContent = (
     <Space orientation="vertical" size={14} style={{ width: "100%" }}>
       {stateError ? <Alert type="warning" showIcon message={stateError} /> : null}
       {error ? <Alert type="error" showIcon message={error} /> : null}
-      <Card size="small" title="订单处理" className="order-operations">
+
+      <Card size="small" title="订单链路与事务补偿" className="order-operations">
         <Space wrap>
           <Select
             style={{ width: 380, maxWidth: "100%" }}
@@ -171,12 +177,18 @@ export default function OperationsPage() {
           />
           <Button
             type="primary"
+            loading={busy === "order"}
             disabled={Boolean(busy)}
             onClick={() => place(false)}
           >
             正常下单
           </Button>
-          <Button danger disabled={Boolean(busy)} onClick={() => place(true)}>
+          <Button
+            danger
+            loading={busy === "order"}
+            disabled={Boolean(busy)}
+            onClick={() => place(true)}
+          >
             模拟入库失败
           </Button>
         </Space>
@@ -190,23 +202,19 @@ export default function OperationsPage() {
             <Typography.Text code>
               {accepted.request.method} {accepted.request.path}
             </Typography.Text>
-            <pre>{JSON.stringify(accepted.request.body, null, 2)}</pre>
-            <Tag color="blue">HTTP {accepted.httpStatus}</Tag>
+            <Tag color="blue" style={{ marginLeft: 8 }}>HTTP {accepted.httpStatus}</Tag>
             <pre>{JSON.stringify(accepted.body, null, 2)}</pre>
           </div>
         ) : null}
         {events.length ? (
           <div className="order-push-events">
-            <Typography.Title level={5}>SSE 推送</Typography.Title>
+            <Typography.Title level={5} style={{ marginTop: 12 }}>SSE 推送</Typography.Title>
             {events.map((event, index) => (
               <div className="order-pushed-event" key={index}>
-                <Typography.Text code>
-                  GET {event.transport.path}
-                </Typography.Text>
                 <div>
+                  <Typography.Text code>GET {event.transport.path}</Typography.Text>{" "}
                   <Tag color="green">HTTP {event.transport.httpStatus}</Tag>
                   <Tag>event: {event.transport.event}</Tag>
-                  {event.transport.contentType}
                 </div>
                 <pre>{JSON.stringify(eventDisplay(event.body), null, 2)}</pre>
               </div>
@@ -214,13 +222,13 @@ export default function OperationsPage() {
           </div>
         ) : null}
       </Card>
+
       {proofs.length ? (
-        <Card size="small" title="跨库状态" className="saga-proof">
+        <Card size="small" title="跨库状态校验" className="saga-proof">
           {proofs.map((proof) => (
-            <div key={proof.job.id} style={{ marginBottom: 16 }}>
+            <div key={proof.job.id} style={{ marginBottom: 14 }}>
               <Typography.Paragraph style={{ marginBottom: 8 }}>
-                排队编号：{proof.job.id}　状态：{proof.job.status}　预留状态：
-                {proof.inventory.status}
+                排队编号：{proof.job.id}　状态：{proof.job.status}　预留状态：{proof.inventory.status}
               </Typography.Paragraph>
               <Table
                 size="small"
@@ -241,15 +249,16 @@ export default function OperationsPage() {
           ))}
         </Card>
       ) : null}
-      <Card size="small" title="缓存与限流" className="cache-operations">
+
+      <Card size="small" title="缓存与限流测试" className="cache-operations">
         <Space wrap align="center">
           <span className="ops-inline-meta">
             限流阈值：{state?.limiter?.qps ?? "-"} QPS
           </span>
-          <Button disabled={Boolean(busy)} onClick={checkCache}>
+          <Button loading={busy === "cache"} disabled={Boolean(busy)} onClick={checkCache}>
             检查缓存
           </Button>
-          <Button disabled={Boolean(busy)} onClick={runPressure}>
+          <Button loading={busy === "pressure"} disabled={Boolean(busy)} onClick={runPressure}>
             并发请求40次
           </Button>
         </Space>
@@ -269,45 +278,45 @@ export default function OperationsPage() {
               ]}
             />
             <Typography.Paragraph style={{ marginTop: 8, marginBottom: 0 }}>
-              数据库加载：{cacheResult.before.databaseLoads} →{" "}
-              {cacheResult.after.databaseLoads}；缓存命中：
-              {cacheResult.before.hits} → {cacheResult.after.hits}；空值命中：
-              {cacheResult.before.nullHits} → {cacheResult.after.nullHits}
+              数据库加载：{cacheResult.before.databaseLoads} → {cacheResult.after.databaseLoads}；
+              缓存命中：{cacheResult.before.hits} → {cacheResult.after.hits}；
+              空值命中：{cacheResult.before.nullHits} → {cacheResult.after.nullHits}
             </Typography.Paragraph>
           </div>
         ) : null}
         {pressure ? (
           <div className="pressure-result">
-            <Typography.Paragraph style={{ marginTop: 10, marginBottom: 6 }}>
-              并发请求：{pressure.concurrentRequests}　HTTP 200：
-              {pressure.counts[200] || 0}　HTTP 429：{pressure.counts[429] || 0}
+            <Typography.Paragraph style={{ marginTop: 12, marginBottom: 6 }}>
+              并发请求：{pressure.concurrentRequests}　HTTP 200：{okCount}　HTTP 429：{limitCount}
             </Typography.Paragraph>
-            <pre>
-              {JSON.stringify(
-                pressure.responses.find((response) => response.status === 429),
-                null,
-                2,
-              )}
-            </pre>
+            <div className="ops-split-bar" aria-label="并发限流分布">
+              <div className="ops-split-bar__ok" style={{ width: `${okPct}%` }} />
+              <div className="ops-split-bar__limit" style={{ width: `${100 - okPct}%` }} />
+            </div>
+            <div className="ops-kpi-sub">
+              <span>放行 {okCount} ({okPct}%)</span>
+              <span>限流 {limitCount} ({100 - okPct}%)</span>
+            </div>
           </div>
         ) : null}
       </Card>
-      <Card size="small" title="索引分析" className="database-operations">
+
+      <Card size="small" title="MySQL 索引分析" className="database-operations">
         <Button
           loading={busy === "benchmark"}
           disabled={Boolean(busy)}
           onClick={analyze}
         >
-          生成10万书目并分析
+          分析 10 万书目索引
         </Button>
         {benchmark ? (
           <div className="benchmark-result" style={{ marginTop: 12 }}>
             <Typography.Paragraph style={{ marginBottom: 8 }}>
-              数据库：{benchmark.database}　books 行数：{benchmark.bookCount}
-              　索引：{benchmark.index}
+              数据库：{benchmark.database}　books 行数：{benchmark.bookCount}　索引：{benchmark.index}
             </Typography.Paragraph>
             <pre>{benchmark.query}</pre>
             <Table
+              style={{ marginTop: 8 }}
               size="small"
               pagination={false}
               rowKey="id"
@@ -322,6 +331,17 @@ export default function OperationsPage() {
     </Space>
   );
 
+  function handleTabChange(key) {
+    setLocalTab(key);
+    if (key === "spec") {
+      if (!location.pathname.startsWith("/contract")) {
+        navigate("/contract");
+      }
+    } else if (location.pathname.startsWith("/contract")) {
+      navigate("/admin/operations");
+    }
+  }
+
   return (
     <section className="page card" aria-label="系统运维">
       <header className="page__header">
@@ -332,19 +352,27 @@ export default function OperationsPage() {
       <div className="page__section">
         <Tabs
           activeKey={activeTab}
-          onChange={(key) =>
-            navigate(key === "contract" ? "/contract" : "/admin/operations")
-          }
+          onChange={handleTabChange}
           items={[
             {
-              key: "operations",
-              label: "运行检查",
-              children: operationsContent,
+              key: "overview",
+              label: "服务总览",
+              children: <OpsOverviewPanel />,
             },
             {
-              key: "contract",
-              label: "接口设计",
-              children: <ApiDesignPanel />,
+              key: "graph",
+              label: "图谱关系",
+              children: <OpsGraphPanel />,
+            },
+            {
+              key: "tests",
+              label: "系统测试",
+              children: testsContent,
+            },
+            {
+              key: "spec",
+              label: "接口规约",
+              children: <ApiSpecPanel />,
             },
           ]}
         />

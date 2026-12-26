@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Input, Space, Tabs, Typography } from "antd";
+import { Button, Card, Checkbox, Input, Space, Typography } from "antd";
 import { useState } from "react";
 import { Form, redirect, useActionData, useLoaderData, useSubmit } from "react-router-dom";
 import { loginUser, registerUser } from "../api/backendApi";
@@ -26,7 +26,7 @@ export async function loginAction({ request }) {
     const remember = formData.get("remember") === "on";
     const message = validateLoginForm({ username, password });
     if (message) {
-      return { status: "error", message };
+      return { status: "error", mode: "login", message };
     }
     try {
       const user = await loginUser({ username, password });
@@ -34,21 +34,8 @@ export async function loginAction({ request }) {
     } catch (error) {
       return {
         status: "error",
+        mode: "login",
         message: error?.message || "登录失败，请检查账号和密码。"
-      };
-    }
-    // 路由重定向使用 Response 表达，放在业务异常处理之外，避免被当作登录失败。
-    return redirect("/books");
-  }
-
-  if (intent === "guest") {
-    try {
-      const user = await loginUser({ username: "DefaultUser", password: "123456" });
-      setAuthenticatedUser(user, false);
-    } catch (error) {
-      return {
-        status: "error",
-        message: error?.message || "体验账号不可用，请使用注册登录。"
       };
     }
     return redirect("/books");
@@ -62,22 +49,23 @@ export async function loginAction({ request }) {
     const remember = formData.get("remember") === "on";
     const message = validateRegisterForm({ username, password, confirmPassword, email });
     if (message) {
-      return { status: "error", message };
+      return { status: "error", mode: "register", message };
     }
 
     try {
-      const user = await registerUser({
+      await registerUser({
         username,
         password,
         email,
         signature: "",
         level: "普通用户"
       });
+      const user = await loginUser({ username, password });
       setAuthenticatedUser(user, remember);
-      throw redirect("/books");
     } catch (error) {
       return {
         status: "error",
+        mode: "register",
         message: error?.message === "username already exists"
           ? "用户名已存在，请更换用户名。"
           : error?.message === "email already exists"
@@ -85,6 +73,7 @@ export async function loginAction({ request }) {
             : error?.message || "注册失败，请稍后重试。"
       };
     }
+    return redirect("/books");
   }
 
   return null;
@@ -94,6 +83,7 @@ function LoginPage() {
   const loaderData = useLoaderData();
   const actionData = useActionData();
   const submit = useSubmit();
+  const [mode, setMode] = useState("login");
   const [username, setUsername] = useState(loaderData?.defaultUsername || "");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -128,122 +118,113 @@ function LoginPage() {
     );
   };
 
-  const handleGuest = () => {
-    submit({ intent: "guest" }, { method: "post" });
-  };
-
-  const errorText = actionData?.status === "error" ? actionData.message : null;
+  const errorText =
+    actionData?.status === "error" && (!actionData.mode || actionData.mode === mode)
+      ? actionData.message
+      : null;
 
   return (
     <main className="auth">
       <ThemeToggleButton className="auth__theme-toggle" />
-      <Card className="auth__panel card" aria-label="登录表单">
+      <Card className="auth__panel card" aria-label={mode === "login" ? "登录表单" : "注册表单"}>
         <header className="brand">
           <figure className="brand__logo" aria-label="网站 Logo">
             <img src="/assets/logo.svg" alt="EBookStore Logo" width="28" height="28" />
           </figure>
           <div>
-            <div className="brand__title"><span className="brand__welcome">欢迎登录</span> EBookStore</div>
+            <div className="brand__title">
+              <span className="brand__welcome">{mode === "login" ? "欢迎登录" : "创建账号"}</span> EBookStore
+            </div>
           </div>
         </header>
 
-        <Tabs
-          className="u-mt-14"
-          items={[
-            {
-              key: "login",
-              label: "登录",
-              children: (
-                <Form method="post" onSubmit={handleLogin}>
-                  <Space orientation="vertical" size={10} className="auth-antd-form">
-                    <div className="field">
-                      <label className="field__label" htmlFor="username">用户名</label>
-                      <Input
-                        id="username"
-                        placeholder="请输入用户名"
-                        autoComplete="username"
-                        value={username}
-                        onChange={(event) => setUsername(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label className="field__label" htmlFor="password">密码</label>
-                      <Input.Password
-                        id="password"
-                        placeholder="请输入密码"
-                        autoComplete="current-password"
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                      />
-                    </div>
-                    <div className="auth__actions">
-                      <Checkbox checked={remember} onChange={(event) => setRemember(event.target.checked)}>
-                        记住用户名
-                      </Checkbox>
-                      <span className="auth__hint">演示：DefaultUser / 123456</span>
-                    </div>
-                    <div className="auth__cta">
-                      <Button type="primary" htmlType="submit">登录</Button>
-                      <Button onClick={handleGuest}>体验账号（DefaultUser）</Button>
-                    </div>
-                    {errorText ? <Typography.Text type="danger">{errorText}</Typography.Text> : null}
-                  </Space>
-                </Form>
-              )
-            },
-            {
-              key: "register",
-              label: "注册",
-              children: (
-                <Form method="post" onSubmit={handleRegister}>
-                  <Space orientation="vertical" size={10} className="auth-antd-form">
-                    <div className="field">
-                      <label className="field__label" htmlFor="reg-username">用户名</label>
-                      <Input
-                        id="reg-username"
-                        placeholder="请输入用户名"
-                        value={username}
-                        onChange={(event) => setUsername(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label className="field__label" htmlFor="reg-password">密码</label>
-                      <Input.Password
-                        id="reg-password"
-                        placeholder="请输入密码"
-                        value={password}
-                        onChange={(event) => setPassword(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label className="field__label" htmlFor="confirm-password">重复密码</label>
-                      <Input.Password
-                        id="confirm-password"
-                        placeholder="请再次输入密码"
-                        value={confirmPassword}
-                        onChange={(event) => setConfirmPassword(event.target.value)}
-                      />
-                    </div>
-                    <div className="field">
-                      <label className="field__label" htmlFor="reg-email">邮箱</label>
-                      <Input
-                        id="reg-email"
-                        type="email"
-                        placeholder="请输入邮箱"
-                        value={email}
-                        onChange={(event) => setEmail(event.target.value)}
-                      />
-                    </div>
-                    <div className="auth__cta">
-                      <Button type="primary" htmlType="submit">注册并登录</Button>
-                    </div>
-                    {errorText ? <Typography.Text type="danger">{errorText}</Typography.Text> : null}
-                  </Space>
-                </Form>
-              )
-            }
-          ]}
-        />
+        {mode === "login" ? (
+          <Form method="post" onSubmit={handleLogin} className="u-mt-14">
+            <Space orientation="vertical" size={10} className="auth-antd-form">
+              <div className="field">
+                <label className="field__label" htmlFor="username">用户名</label>
+                <Input
+                  id="username"
+                  placeholder="请输入用户名"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="password">密码</label>
+                <Input.Password
+                  id="password"
+                  placeholder="请输入密码"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </div>
+              <div className="auth__actions">
+                <Checkbox checked={remember} onChange={(event) => setRemember(event.target.checked)}>
+                  记住用户名
+                </Checkbox>
+              </div>
+              <div className="auth__cta">
+                <Button type="primary" htmlType="submit">登录</Button>
+                <Button htmlType="button" onClick={() => setMode("register")}>注册</Button>
+              </div>
+              {errorText ? <Typography.Text type="danger">{errorText}</Typography.Text> : null}
+            </Space>
+          </Form>
+        ) : (
+          <Form method="post" onSubmit={handleRegister} className="u-mt-14">
+            <Space orientation="vertical" size={10} className="auth-antd-form">
+              <div className="field">
+                <label className="field__label" htmlFor="reg-username">用户名</label>
+                <Input
+                  id="reg-username"
+                  placeholder="请输入用户名"
+                  autoComplete="username"
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="reg-password">密码</label>
+                <Input.Password
+                  id="reg-password"
+                  placeholder="请输入密码"
+                  autoComplete="new-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="confirm-password">重复密码</label>
+                <Input.Password
+                  id="confirm-password"
+                  placeholder="请再次输入密码"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(event) => setConfirmPassword(event.target.value)}
+                />
+              </div>
+              <div className="field">
+                <label className="field__label" htmlFor="reg-email">邮箱</label>
+                <Input
+                  id="reg-email"
+                  type="email"
+                  placeholder="请输入邮箱"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(event) => setEmail(event.target.value)}
+                />
+              </div>
+              <div className="auth__cta">
+                <Button type="primary" htmlType="submit">注册</Button>
+                <Button htmlType="button" onClick={() => setMode("login")}>返回登录</Button>
+              </div>
+              {errorText ? <Typography.Text type="danger">{errorText}</Typography.Text> : null}
+            </Space>
+          </Form>
+        )}
       </Card>
     </main>
   );

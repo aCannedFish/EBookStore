@@ -7,6 +7,10 @@ import { resolveBookCover } from "../utils/cover";
 
 let cachedRecs = { userId: null, items: null };
 
+export function clearRecommendationCache() {
+  cachedRecs = { userId: null, items: null };
+}
+
 /** 首页“好友在读”推荐栏目。 */
 export default function FriendRecommendations() {
   const navigate = useNavigate();

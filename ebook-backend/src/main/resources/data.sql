@@ -1,6 +1,11 @@
 INSERT INTO users (username, password, email, signature, level, enabled) VALUES
 ('admin', 'admin123', 'admin@example.com', '系统管理员', '管理员', TRUE),
-('DefaultUser', '123456', 'student@example.com', '愿你在书页间，遇见更好的自己。', '普通用户', TRUE);
+('用户A', 'A123456', 'user-a@example.com', '愿你在书页间，遇见更好的自己。', '普通用户', TRUE),
+('用户B', 'B123456', 'user-b@example.com', '偏爱分布式系统与架构设计。', '普通用户', TRUE),
+('用户C', 'C123456', 'user-c@example.com', '专注代码重构与微服务实践。', '普通用户', TRUE),
+('用户D', 'D123456', 'user-d@example.com', '喜欢计算机经典教材与算法。', '普通用户', TRUE),
+('用户E', 'E123456', 'user-e@example.com', '关注操作系统与底层原理。', '普通用户', TRUE),
+('用户F', 'F123456', 'user-f@example.com', '深度学习与人工智能爱好者。', '普通用户', TRUE);
 
 INSERT INTO books (title, author, price, category, publisher, isbn, format, stock_type, stock_text, stock_qty, cover_url, description) VALUES
 ('Digital Fundamentals', 'Thomas L. Floyd', 59, '电子', 'Pearson', '978-0-00-000000-1', '电子书 · 立即阅读', 'ok', '有货', 50, '/assets/Digital%20Fundamentals%EF%BC%88Thomas.L.Floyd%EF%BC%89.png', '以数字电子技术为主线，系统介绍逻辑门、组合与时序电路、编码与计数等核心内容，适合作为电子与计算机相关专业的入门教材。'),

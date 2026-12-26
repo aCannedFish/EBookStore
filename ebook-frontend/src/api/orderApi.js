@@ -24,6 +24,35 @@ export function fetchArchitecture(path = "", options = {}) {
   return request(`/api/admin/architecture${path}`, options);
 }
 
+/** 读取所有基础设施实时状态、缓存计数、图书分类分布和最近异步订单任务。 */
+export function fetchArchitectureOverview() {
+  return fetchArchitecture("/overview");
+}
+
+/** 读取完整 Neo4j 用户-图书关系图谱。 */
+export function fetchArchitectureGraph() {
+  return fetchArchitecture("/graph");
+}
+
+/** 触发 MySQL 真实账号与历史订单向 Neo4j 的全量对账回填。 */
+export function syncArchitectureGraph() {
+  return fetchArchitecture("/graph/sync", { method: "POST" });
+}
+
+/** 清空 Redis 中全部图书详情缓存。 */
+export function clearAllBookCache() {
+  return fetchArchitecture("/cache", { method: "DELETE" });
+}
+
+/** 拉取后端真实 OpenAPI 3.0 接口规约 JSON。 */
+export async function fetchOpenApiSpec() {
+  const response = await fetch(`${API_BASE_URL}/v3/api-docs`);
+  if (!response.ok) {
+    throw new Error(`无法读取接口规约（HTTP ${response.status}）`);
+  }
+  return response.json();
+}
+
 /** 按 SSE 空行分帧，保留跨网络分片的 UTF-8 字符。JWT 使用请求头发送。 */
 export async function watchOrder(id, onEvent, signal) {
   const response = await fetch(
