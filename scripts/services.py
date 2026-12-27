@@ -26,10 +26,13 @@ ROOT = Path(__file__).resolve().parent.parent
 LOGS = ROOT / ".logs"
 SERVICES = {
     "orders": ("订单中心", 8081, "/health", "ebook-orders/run-local.sh", "orders"),
+    "reviews": ("评价中心", 8082, "/health", "ebook-reviews/run-local.sh", "reviews"),
+    "recommend": ("推荐中心", 8083, "/health", "ebook-recommend/run-local.sh", "recommend"),
     "backend": ("书城后端", 8080, "/api/v1/runtime", "ebook-backend/run-local.sh", "bookstore"),
     "agent": ("Agent 服务", 8000, "/api/assistant/health", "ebook-agent/run-local.sh", "ai"),
     "frontend": ("React 前端", 5173, "/", "ebook-frontend/run-local.sh", "frontend"),
 }
+INFRA_SERVICES = {"orders", "reviews", "recommend", "backend"}
 
 
 def run_output(command: list[str]) -> str:
@@ -151,7 +154,7 @@ def main() -> int:
     args = parser.parse_args()
     selected = [name for name in SERVICES if name in (args.services or SERVICES)]
     if args.action != "status" and ("backend" in selected or (args.action == "start" and "orders" in selected)):
-        selected = [name for name in SERVICES if name in {*selected, "backend", "orders"}]
+        selected = [name for name in SERVICES if name in {*selected, *INFRA_SERVICES}]
     LOGS.mkdir(exist_ok=True)
     if not shutil.which("lsof"):
         parser.error("需要 lsof（macOS 自带；Linux 请先安装 lsof）。")
@@ -172,13 +175,14 @@ def main() -> int:
                 subprocess.run([sys.executable, str(ROOT / "scripts/infrastructure.py"), "stop"], check=True)
             return 0
         # 开始启动前清理所有选定端口，避免把旧实例的 HTTP 当成新服务已就绪。
-        if "backend" in selected or "orders" in selected:
+        need_infra = any(name in INFRA_SERVICES for name in selected)
+        if need_infra:
             require_docker()
         for name in reversed(selected):
             stop_service(name)
         launched = []
         try:
-            if "backend" in selected or "orders" in selected:
+            if need_infra:
                 subprocess.run([sys.executable, str(ROOT / "scripts/infrastructure.py"), "start"], check=True)
             for name in selected:
                 launched.append(name)
@@ -188,7 +192,7 @@ def main() -> int:
         except (KeyboardInterrupt, Exception):
             for name in reversed(launched):
                 stop_service(name)
-            if "backend" in launched or "orders" in launched:
+            if any(name in INFRA_SERVICES for name in launched):
                 subprocess.run([sys.executable, str(ROOT / "scripts/infrastructure.py"), "stop"], check=True)
             raise
     print("接口文档：http://127.0.0.1:8080/swagger-ui/index.html", flush=True)

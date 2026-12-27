@@ -163,6 +163,54 @@ services:
       timeout: 5s
       retries: 20
 
+  ebook-reviews:
+    build:
+      context: ./ebook-reviews
+      dockerfile: Dockerfile
+    image: ebook-reviews:latest
+    container_name: ebook-reviews
+    ports:
+      - "127.0.0.1:${REVIEWS_PORT:-8082}:8082"
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      REVIEW_MONGO_URI: mongodb://mongo:27017/ebook_reviews?serverSelectionTimeoutMS=5000
+      EBOOK_INTERNAL_KEY: ${EBOOK_INTERNAL_KEY:-ebook-local-service-key}
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - ebook-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8082/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  ebook-recommend:
+    build:
+      context: ./ebook-recommend
+      dockerfile: Dockerfile
+    image: ebook-recommend:latest
+    container_name: ebook-recommend
+    ports:
+      - "127.0.0.1:${RECOMMEND_PORT:-8083}:8083"
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      NEO4J_URI: bolt://neo4j:7687
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-ebook123456}
+      EBOOK_INTERNAL_KEY: ${EBOOK_INTERNAL_KEY:-ebook-local-service-key}
+    depends_on:
+      neo4j:
+        condition: service_healthy
+    networks:
+      - ebook-net
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8083/health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
   ebook-backend:
     build:
       context: ./ebook-backend
@@ -178,13 +226,13 @@ services:
       REDIS_HOST: redis
       REDIS_PORT: 6379
       KAFKA_BOOTSTRAP_SERVERS: kafka:9092
-      REVIEW_MONGO_URI: mongodb://mongo:27017/ebook_reviews?serverSelectionTimeoutMS=5000
-      NEO4J_URI: bolt://neo4j:7687
-      NEO4J_USERNAME: neo4j
-      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-ebook123456}
       MILVUS_URL: http://milvus:19530
       EMBEDDING_API_URL: http://ebook-agent:8000/v1/embeddings
       ORDER_CENTER_URL: http://ebook-orders:8081
+      REVIEWS_SERVICE_URL: http://ebook-reviews:8082
+      RECOMMEND_SERVICE_URL: http://ebook-recommend:8083
+      NEO4J_USERNAME: neo4j
+      NEO4J_PASSWORD: ${NEO4J_PASSWORD:-ebook123456}
       EBOOK_INTERNAL_KEY: ${EBOOK_INTERNAL_KEY:-ebook-local-service-key}
     depends_on:
       mysql:
@@ -193,11 +241,11 @@ services:
         condition: service_healthy
       kafka:
         condition: service_healthy
-      mongo:
-        condition: service_healthy
-      neo4j:
-        condition: service_healthy
       milvus:
+        condition: service_healthy
+      ebook-reviews:
+        condition: service_healthy
+      ebook-recommend:
         condition: service_healthy
     networks:
       - ebook-net

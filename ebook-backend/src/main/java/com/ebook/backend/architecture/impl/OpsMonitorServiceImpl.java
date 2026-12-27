@@ -10,13 +10,10 @@ import com.ebook.backend.semantic.SemanticProperties;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-import org.bson.Document;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.data.mongodb.core.MongoTemplate;
-import org.springframework.data.neo4j.core.Neo4jClient;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -45,11 +42,12 @@ public class OpsMonitorServiceImpl implements OpsMonitorService {
     private final OrderCenterClient orders;
     private final OrderEvents events;
     private final ObjectProvider<StringRedisTemplate> redisProvider;
-    private final ObjectProvider<MongoTemplate> mongoProvider;
-    private final ObjectProvider<Neo4jClient> neo4jProvider;
     private final ObjectProvider<SemanticProperties> semanticProvider;
     private final ObjectMapper mapper;
     private final HttpClient http;
+    private final String ordersUrl;
+    private final String reviewsUrl;
+    private final String recommendUrl;
     private final String neo4jUsername;
     private final String neo4jPassword;
 
@@ -61,12 +59,13 @@ public class OpsMonitorServiceImpl implements OpsMonitorService {
             OrderCenterClient orders,
             OrderEvents events,
             ObjectProvider<StringRedisTemplate> redisProvider,
-            ObjectProvider<MongoTemplate> mongoProvider,
-            ObjectProvider<Neo4jClient> neo4jProvider,
             ObjectProvider<SemanticProperties> semanticProvider,
             ObjectMapper mapper,
-            @Value("${spring.neo4j.authentication.username:neo4j}") String neo4jUsername,
-            @Value("${spring.neo4j.authentication.password:}") String neo4jPassword) {
+            @Value("${app.orders.url:http://127.0.0.1:8081}") String ordersUrl,
+            @Value("${app.reviews.url:http://127.0.0.1:8082}") String reviewsUrl,
+            @Value("${app.recommend.url:http://127.0.0.1:8083}") String recommendUrl,
+            @Value("${app.neo4j.browser-username:neo4j}") String neo4jUsername,
+            @Value("${app.neo4j.browser-password:}") String neo4jPassword) {
         this.cache = cache;
         this.limiter = limiter;
         this.db = db;
@@ -74,10 +73,11 @@ public class OpsMonitorServiceImpl implements OpsMonitorService {
         this.orders = orders;
         this.events = events;
         this.redisProvider = redisProvider;
-        this.mongoProvider = mongoProvider;
-        this.neo4jProvider = neo4jProvider;
         this.semanticProvider = semanticProvider;
         this.mapper = mapper;
+        this.ordersUrl = ordersUrl.replaceAll("/+$", "");
+        this.reviewsUrl = reviewsUrl.replaceAll("/+$", "");
+        this.recommendUrl = recommendUrl.replaceAll("/+$", "");
         this.neo4jUsername = neo4jUsername;
         this.neo4jPassword = neo4jPassword;
         this.http = HttpClient.newBuilder()
@@ -229,12 +229,21 @@ public class OpsMonitorServiceImpl implements OpsMonitorService {
     private Map<String, Object> probeOrdersDb() {
         long start = System.nanoTime();
         try {
+            HttpRequest req = HttpRequest.newBuilder(URI.create(ordersUrl + "/health"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 400) {
+                throw new IllegalStateException("订单中心 HTTP " + resp.statusCode());
+            }
             long orderCount = scalarLong("SELECT COUNT(*) FROM ebook_orders.orders");
             long itemCount = scalarLong("SELECT COUNT(*) FROM ebook_orders.order_items");
-            return serviceCard("ordersDb", "MySQL 订单库", "UP", elapsedMs(start), "ebook_orders",
+            return serviceCard("ordersDb", "订单中心 · MySQL", "UP", elapsedMs(start),
+                    "ebook-orders:8081 · ebook_orders",
                     Map.of("订单数", orderCount, "明细数", itemCount));
         } catch (Exception error) {
-            return serviceCard("ordersDb", "MySQL 订单库", "DOWN", elapsedMs(start), error.getMessage(), Map.of());
+            return serviceCard("ordersDb", "订单中心 · MySQL", "DOWN", elapsedMs(start), error.getMessage(), Map.of());
         }
     }
 
@@ -271,43 +280,46 @@ public class OpsMonitorServiceImpl implements OpsMonitorService {
     private Map<String, Object> probeMongo() {
         long start = System.nanoTime();
         try {
-            MongoTemplate mongo = mongoProvider.getIfAvailable();
-            if (mongo == null) {
-                throw new IllegalStateException("MongoDB 未启用");
+            HttpRequest req = HttpRequest.newBuilder(URI.create(reviewsUrl + "/health"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 400) {
+                throw new IllegalStateException("评价中心 HTTP " + resp.statusCode());
             }
-            var col = mongo.getCollection("reviews");
-            long reviewCount = col.countDocuments();
-            Document replyAgg = col.aggregate(List.of(
-                    new Document("$project", new Document("n", new Document("$size",
-                            new Document("$ifNull", List.of("$replies", List.of()))))),
-                    new Document("$group", new Document("_id", null)
-                            .append("total", new Document("$sum", "$n")))))
-                    .first();
-            long replyCount = replyAgg != null && replyAgg.get("total") instanceof Number n ? n.longValue() : 0L;
-            return serviceCard("mongodb", "MongoDB 评价库", "UP", elapsedMs(start), "ebook_reviews.reviews",
+            JsonNode root = mapper.readTree(resp.body());
+            long reviewCount = root.path("reviewCount").asLong(0L);
+            long replyCount = root.path("replyCount").asLong(0L);
+            return serviceCard("mongodb", "评价中心 · MongoDB", "UP", elapsedMs(start),
+                    "ebook-reviews:8082 · ebook_reviews",
                     Map.of("评价数", reviewCount, "回复数", replyCount));
         } catch (Exception error) {
-            return serviceCard("mongodb", "MongoDB 评价库", "DOWN", elapsedMs(start), error.getMessage(), Map.of());
+            return serviceCard("mongodb", "评价中心 · MongoDB", "DOWN", elapsedMs(start), error.getMessage(), Map.of());
         }
     }
 
     private Map<String, Object> probeNeo4j() {
         long start = System.nanoTime();
         try {
-            Neo4jClient neo4j = neo4jProvider.getIfAvailable();
-            if (neo4j == null) {
-                throw new IllegalStateException("Neo4j 未启用");
+            HttpRequest req = HttpRequest.newBuilder(URI.create(recommendUrl + "/health"))
+                    .timeout(Duration.ofSeconds(3))
+                    .GET()
+                    .build();
+            HttpResponse<String> resp = http.send(req, HttpResponse.BodyHandlers.ofString());
+            if (resp.statusCode() >= 400) {
+                throw new IllegalStateException("推荐中心 HTTP " + resp.statusCode());
             }
-            long users = neo4j.query("MATCH (u:User) RETURN count(u) AS c").fetchAs(Long.class).one().orElse(0L);
-            long books = neo4j.query("MATCH (b:Book) RETURN count(b) AS c").fetchAs(Long.class).one().orElse(0L);
-            long friends = neo4j.query("MATCH ()-[r:FRIEND_OF]->() RETURN count(r) AS c")
-                    .fetchAs(Long.class).one().orElse(0L);
-            long purchases = neo4j.query("MATCH ()-[r:PURCHASED]->() RETURN count(r) AS c")
-                    .fetchAs(Long.class).one().orElse(0L);
-            return serviceCard("neo4j", "Neo4j 推荐图谱", "UP", elapsedMs(start), "Bolt 7687 · 1~2 度推荐",
+            JsonNode root = mapper.readTree(resp.body());
+            long users = root.path("userCount").asLong(0L);
+            long books = root.path("bookCount").asLong(0L);
+            long friends = root.path("friendshipCount").asLong(0L);
+            long purchases = root.path("purchaseCount").asLong(0L);
+            return serviceCard("neo4j", "推荐中心 · Neo4j", "UP", elapsedMs(start),
+                    "ebook-recommend:8083 · Bolt 7687",
                     Map.of("用户", users, "图书", books, "好友边", friends, "购书边", purchases));
         } catch (Exception error) {
-            return serviceCard("neo4j", "Neo4j 推荐图谱", "DOWN", elapsedMs(start), error.getMessage(), Map.of());
+            return serviceCard("neo4j", "推荐中心 · Neo4j", "DOWN", elapsedMs(start), error.getMessage(), Map.of());
         }
     }
 

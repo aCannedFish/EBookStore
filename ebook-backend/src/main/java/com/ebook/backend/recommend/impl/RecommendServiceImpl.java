@@ -2,9 +2,9 @@ package com.ebook.backend.recommend.impl;
 
 import com.ebook.backend.entity.Book;
 import com.ebook.backend.recommend.BookRecommendationProjection;
+import com.ebook.backend.recommend.RecommendCenterClient;
 import com.ebook.backend.recommend.RecommendService;
 import com.ebook.backend.recommend.RecommendedBookResponse;
-import com.ebook.backend.recommend.UserGraphRepository;
 import com.ebook.backend.repository.BookRepository;
 import java.util.List;
 import java.util.Map;
@@ -12,23 +12,25 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.springframework.stereotype.Service;
 
-/** 结合 Neo4j 1~2 度好友购书图谱与 MySQL 书目信息生成个性化推荐列表。 */
+/** 调用独立推荐中心（ebook-recommend）获取 1~2 度好友购书投影，并补全 MySQL 书目信息。 */
 @Service
 public class RecommendServiceImpl implements RecommendService {
 
-    private final UserGraphRepository userGraphRepository;
+    private final RecommendCenterClient recommendClient;
     private final BookRepository bookRepository;
 
-    public RecommendServiceImpl(UserGraphRepository userGraphRepository, BookRepository bookRepository) {
-        this.userGraphRepository = userGraphRepository;
+    public RecommendServiceImpl(
+            RecommendCenterClient recommendClient,
+            BookRepository bookRepository) {
+        this.recommendClient = recommendClient;
         this.bookRepository = bookRepository;
     }
 
     @Override
     public List<RecommendedBookResponse> recommendForUser(String username, int limit) {
         List<BookRecommendationProjection> projections =
-                userGraphRepository.findFriendRecommendations(username, limit);
-        if (projections.isEmpty()) {
+                recommendClient.recommendBooks(username, limit);
+        if (projections == null || projections.isEmpty()) {
             return List.of();
         }
         List<Long> bookIds = projections.stream()

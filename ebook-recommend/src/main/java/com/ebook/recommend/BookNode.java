@@ -1,4 +1,4 @@
-package com.ebook.backend.recommend;
+package com.ebook.recommend;
 
 import java.util.Objects;
 import org.springframework.data.neo4j.core.schema.Id;

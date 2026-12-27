@@ -6,9 +6,8 @@ import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
-import java.io.IOException;
 import java.util.List;
-import org.bson.Document;
+import java.util.Map;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Profile;
 import org.springframework.http.HttpStatus;
@@ -20,7 +19,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 为书籍详情页提供 MongoDB 评价、回复与汇总结果。 */
+/** 为书籍详情页提供评价、回复与汇总接口，底层委托独立评价中心（ebook-reviews）。 */
 @RestController
 @Profile("!test")
 @ConditionalOnProperty(name = "app.reviews.enabled", havingValue = "true", matchIfMissing = true)
@@ -44,9 +43,9 @@ public class ReviewController {
         return reviews.list(bookId);
     }
 
-    /** 在数据库中执行聚合，空书评返回零条评论、零条回复和空平均分。 */
+    /** 返回评价中心 MongoDB 聚合结果，空书评返回零条评论、零条回复和空平均分。 */
     @GetMapping("/statistics")
-    public Document statistics(@PathVariable long bookId) throws IOException {
+    public Map<String, Object> statistics(@PathVariable long bookId) {
         return reviews.statistics(bookId);
     }
 

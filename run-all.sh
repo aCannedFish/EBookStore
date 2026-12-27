@@ -8,12 +8,14 @@ for argument in "$@"; do
     --frontend) services+=(frontend) ;;
     --backend|--bookstore) services+=(backend) ;;
     --orders) services+=(orders) ;;
+    --reviews) services+=(reviews) ;;
+    --recommend) services+=(recommend) ;;
     --agent|--assistant|--guide) services+=(agent) ;;
     --with-frontend|--with-guide) ;; # 保留旧命令兼容性，默认已包含这些服务。
-    *) echo "用法：./run-all.sh [--frontend|--backend|--orders|--agent]"; exit 1 ;;
+    *) echo "用法：./run-all.sh [--frontend|--backend|--orders|--reviews|--recommend|--agent]"; exit 1 ;;
   esac
 done
 if [[ ${#services[@]} -eq 0 ]]; then
-  services=(orders backend agent frontend)
+  services=(orders reviews recommend backend agent frontend)
 fi
 exec python3 "$ROOT_DIR/scripts/services.py" start "${services[@]}"
