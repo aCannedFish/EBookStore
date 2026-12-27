@@ -8,6 +8,7 @@ import com.ebook.backend.entity.User;
 import com.ebook.backend.exception.ResourceNotFoundException;
 import com.ebook.backend.recommend.SocialGraphService;
 import com.ebook.backend.repository.UserRepository;
+import com.ebook.backend.review.ReviewService;
 import com.ebook.backend.service.UserService;
 import com.ebook.backend.service.support.AdminGuard;
 import java.util.List;
@@ -24,18 +25,22 @@ public class UserServiceImpl implements UserService {
 
     private final UserRepository userRepository;
     private final SocialGraphService socialGraphService;
+    private final ReviewService reviewService;
 
     public UserServiceImpl(UserRepository userRepository) {
         this.userRepository = userRepository;
         this.socialGraphService = null;
+        this.reviewService = null;
     }
 
     @Autowired
     public UserServiceImpl(
             UserRepository userRepository,
-            ObjectProvider<SocialGraphService> socialGraphProvider) {
+            ObjectProvider<SocialGraphService> socialGraphProvider,
+            ObjectProvider<ReviewService> reviewProvider) {
         this.userRepository = userRepository;
         this.socialGraphService = socialGraphProvider == null ? null : socialGraphProvider.getIfAvailable();
+        this.reviewService = reviewProvider == null ? null : reviewProvider.getIfAvailable();
     }
 
     @Override
@@ -104,8 +109,13 @@ public class UserServiceImpl implements UserService {
         user.setSignature(request.getSignature() == null ? "" : request.getSignature());
 
         User saved = userRepository.save(user);
-        if (socialGraphService != null && !oldUsername.equals(saved.getUsername())) {
-            socialGraphService.renameUser(oldUsername, saved.getUsername());
+        if (!oldUsername.equals(saved.getUsername())) {
+            if (socialGraphService != null) {
+                socialGraphService.renameUser(oldUsername, saved.getUsername());
+            }
+            if (reviewService != null) {
+                reviewService.renameAuthor(oldUsername, saved.getUsername());
+            }
         }
         return toResponse(saved);
     }

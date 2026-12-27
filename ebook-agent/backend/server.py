@@ -1,15 +1,9 @@
-"""书城 AI 服务：合并后的客服助手、接口设计与登录身份共用一套后端。
+"""书城 AI 服务：统一客服助手、运行时模型配置与文本向量化服务。
 
-合并后的助手把四次作业里的三条链路收在一个入口：
-
-- 作业2 的 Function Calling：模型拿到 ``tools`` 列表，返回 ``tool_calls``，
-  本地执行后以 ``tool`` 消息回填；
-- 作业3 的 RAG 与 ReAct：政策库分块 + 向量检索，执行过程按
-  Thought → Action → Observation 逐步记录；
-- 两侧共用的登录身份：先由原书城校验 JWT，再用同一身份读取书目与库存。
-
-数据边界：库存与书目通过当前顾客的 JWT 读取 Spring Boot 书城，政策来自本项目的
-知识库。竞争对手报价按课程要求模拟，所有工具观测都由实际执行产生。
+- Function Calling：模型获取 ``tools`` 列表，返回 ``tool_calls``，本地执行后以 ``tool`` 消息回填；
+- RAG 与 ReAct：政策库分块 + 向量检索，执行过程按 Thought → Action → Observation 逐步记录；
+- 登录身份：先由书城后端校验 JWT，再用同一身份读取书目与实时库存；
+- 向量化服务：提供 OpenAI 兼容的 ``/v1/embeddings`` 与 ``/v1/embeddings/health`` 接口。
 """
 
 from __future__ import annotations
@@ -21,6 +15,7 @@ import json
 import logging
 import os
 import threading
+import time
 import urllib.error
 import uuid
 from functools import lru_cache
@@ -37,7 +32,14 @@ from .assistant.prompt import SYSTEM_PROMPT
 from .assistant.sessions import SessionBusy, SessionNotFound, SessionStore
 from .assistant.tools import TOOL_NAMES, TOOL_SCHEMAS, UnifiedRegistry
 from .catalog import BookstoreOutOfReach, HttpInventoryBackend, InventoryBackend
-from .config import LLM, TOOLS
+from .config import (
+    LLMSettings,
+    TOOLS,
+    get_llm_settings,
+    mask_api_key,
+    normalize_base_url,
+    update_llm_settings,
+)
 from .guide.catalog import Book, Catalog
 from .guide.config import EMBEDDING
 from .guide.embedding import LocalSemanticEmbedder
@@ -74,7 +76,7 @@ async def lifespan(application: FastAPI):
 
 app = FastAPI(title="EBook 书城 AI 服务", version="3.1.0", lifespan=lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=False,
-                   allow_methods=["GET", "POST", "OPTIONS"], allow_headers=["*"])
+                   allow_methods=["GET", "POST", "PUT", "OPTIONS"], allow_headers=["*"])
 # 测试可显式注入注册表；正常请求均使用各自身份创建工具，避免跨用户共享可变状态。
 app.state.registry = None
 
@@ -171,22 +173,142 @@ def build_registry(inventory: InventoryBackend) -> UnifiedRegistry:
     )
 
 
+def require_admin(inventory: HttpInventoryBackend = Depends(require_inventory)) -> dict:
+    """校验当前 JWT 对应账号具有管理员权限。"""
+    user = inventory.get_json("/api/v1/users/me")
+    if not user.get("admin"):
+        raise HTTPException(403, "仅管理员可管理 AI 服务配置")
+    return user
+
+
+def _llm_config_view(settings: LLMSettings) -> dict:
+    return {
+        "configured": settings.configured,
+        "modelMode": f"remote:{settings.model}" if settings.configured else "offline:rule-based",
+        "baseUrl": settings.base_url,
+        "endpoint": settings.endpoint,
+        "model": settings.model,
+        "timeoutSeconds": settings.timeout_seconds,
+        "temperature": settings.temperature,
+        "hasApiKey": settings.configured,
+        "apiKeyMasked": mask_api_key(settings.api_key),
+    }
+
+
+def _embedding_status() -> dict:
+    loaded = _semantic_embedder.cache_info().currsize > 0
+    dimensions = _semantic_embedder().dimensions if loaded else 512
+    return {
+        "status": "ok",
+        "mode": EMBEDDING.mode,
+        "model": EMBEDDING.local_model,
+        "loaded": loaded,
+        "dimensions": dimensions,
+        "endpoint": "/v1/embeddings",
+    }
+
+
 def _build_assistant(inventory: InventoryBackend, on_step=None, on_event=None):
     """每个请求独立创建模型与工具状态；库存始终使用当前顾客的实时数据源。"""
     registry = app.state.registry or build_registry(inventory)
-    client = build_client() if LLM.configured else LocalUnifiedLLM()
-    mode = f"remote:{LLM.model}" if LLM.configured else "offline:rule-based"
+    settings = get_llm_settings()
+    client = build_client(settings) if settings.configured else LocalUnifiedLLM()
+    mode = f"remote:{settings.model}" if settings.configured else "offline:rule-based"
     return UnifiedAssistant(client=client, registry=registry, on_step=on_step, on_event=on_event), mode
 
 
 @app.get("/api/assistant/health")
 def health() -> dict:
+    settings = get_llm_settings()
     return {
         "status": "ok",
-        "modelMode": f"remote:{LLM.model}" if LLM.configured else "offline:rule-based",
+        "configured": settings.configured,
+        "modelMode": f"remote:{settings.model}" if settings.configured else "offline:rule-based",
+        "baseUrl": settings.base_url,
+        "model": settings.model,
         "inventorySource": "ebook-backend",
         "tools": list(TOOL_NAMES),
+        "embedding": _embedding_status(),
     }
+
+
+class LlmConfigUpdateRequest(BaseModel):
+    baseUrl: str | None = Field(default=None, max_length=500)
+    model: str | None = Field(default=None, max_length=200)
+    apiKey: str | None = Field(default=None, max_length=500)
+    clearApiKey: bool = False
+    timeoutSeconds: float | None = Field(default=None, ge=1.0, le=300.0)
+    temperature: float | None = Field(default=None, ge=0.0, le=2.0)
+
+
+@app.get("/api/assistant/admin/llm-config")
+def get_admin_llm_config(_admin=Depends(require_admin)) -> dict:
+    """读取当前 Agent LLM 配置（API Key 仅返回脱敏值）。"""
+    return _llm_config_view(get_llm_settings())
+
+
+@app.put("/api/assistant/admin/llm-config")
+def update_admin_llm_config(payload: LlmConfigUpdateRequest, _admin=Depends(require_admin)) -> dict:
+    """管理员热更新 Agent 使用的 LLM API 配置并持久化至 .env。"""
+    try:
+        updated = update_llm_settings(
+            base_url=payload.baseUrl,
+            model=payload.model,
+            api_key=payload.apiKey,
+            clear_api_key=payload.clearApiKey,
+            timeout_seconds=payload.timeoutSeconds,
+            temperature=payload.temperature,
+            persist=True,
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
+    return _llm_config_view(updated)
+
+
+@app.post("/api/assistant/admin/llm-config/test")
+def test_admin_llm_config(payload: LlmConfigUpdateRequest, _admin=Depends(require_admin)) -> dict:
+    """使用草稿参数（或当前已保存配置）发起一次最小化连通性测试。"""
+    current = get_llm_settings()
+    api_key = "" if payload.clear_api_key else (
+        payload.apiKey.strip() if payload.apiKey and payload.apiKey.strip() else current.api_key
+    )
+    if not api_key:
+        return {
+            "ok": False,
+            "latencyMs": 0,
+            "model": (payload.model or current.model).strip(),
+            "endpoint": normalize_base_url(payload.baseUrl or current.base_url) + "/chat/completions",
+            "error": "未配置 API Key，请先填写密钥后再测试。",
+        }
+    temp = LLMSettings(
+        base_url=normalize_base_url(payload.baseUrl or current.base_url),
+        api_key=api_key,
+        model=(payload.model or current.model).strip(),
+        timeout_seconds=min(float(payload.timeoutSeconds or current.timeout_seconds), 15.0),
+        temperature=0.0,
+    )
+    started = time.perf_counter()
+    try:
+        turn = build_client(temp).complete(
+            [{"role": "user", "content": "请仅回复OK"}],
+            tools=[],
+        )
+        return {
+            "ok": True,
+            "latencyMs": round((time.perf_counter() - started) * 1000),
+            "model": temp.model,
+            "endpoint": temp.endpoint,
+            "replyPreview": (turn.content or "")[:120],
+        }
+    except Exception as error:
+        detail = error.report if isinstance(error, ModelAPIError) else str(error)
+        return {
+            "ok": False,
+            "latencyMs": round((time.perf_counter() - started) * 1000),
+            "model": temp.model,
+            "endpoint": temp.endpoint,
+            "error": detail,
+        }
 
 
 @app.get("/api/assistant/tools")
@@ -354,33 +476,9 @@ async def session_events(session_id: str, request: Request, after: int = Query(d
 
 def main() -> None:
     import uvicorn
-    uvicorn.run("backend.server:app", host="127.0.0.1", port=8000)
-
-
-@app.get("/api/design/conversation")
-def design_conversation(inventory=Depends(require_inventory)):
-    """供书城中的接口设计页展示真实模型调用记录，刷新页面后仍可复核。"""
-    from .api_design import OUTPUT, SYSTEM_PROMPT as DESIGN_SYSTEM_PROMPT
-
-    user = inventory.get_json("/api/v1/users/me")
-    if not user.get("admin"):
-        raise HTTPException(403, "仅管理员可生成接口文档")
-    path = OUTPUT / "conversation.json"
-    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {
-        "messages": [{"role": "system", "content": DESIGN_SYSTEM_PROMPT}], "model": LLM.model}
-
-
-@app.post("/api/design/chat")
-def design_chat(payload: ChatRequest, inventory=Depends(require_inventory)):
-    from .api_design import generate
-
-    user = inventory.get_json("/api/v1/users/me")
-    if not user.get("admin"):
-        raise HTTPException(403, "仅管理员可生成接口文档")
-    try:
-        return generate(payload.message, payload.history)
-    except (ValueError, AssertionError, RuntimeError) as error:
-        raise HTTPException(502, str(error)) from error
+    host = os.environ.get("HOST", "127.0.0.1")
+    port = int(os.environ.get("PORT", "8000"))
+    uvicorn.run("backend.server:app", host=host, port=port)
 
 
 class EmbeddingRequest(BaseModel):
@@ -393,6 +491,20 @@ class EmbeddingRequest(BaseModel):
 def _semantic_embedder() -> LocalSemanticEmbedder:
     """进程内单例缓存本地语义模型，避免重复加载权重。"""
     return LocalSemanticEmbedder(EMBEDDING.local_model)
+
+
+@app.get("/v1/embeddings/health")
+def embedding_health(probe: bool = Query(default=False)) -> dict:
+    """检查文本实时向量化服务状态；probe=true 时执行一次真实推理测延迟。"""
+    info = _embedding_status()
+    if probe:
+        started = time.perf_counter()
+        embedder = _semantic_embedder()
+        embedder.embed(["文本向量化状态检测"])
+        info["loaded"] = True
+        info["dimensions"] = embedder.dimensions
+        info["probeLatencyMs"] = round((time.perf_counter() - started) * 1000)
+    return info
 
 
 @app.post("/v1/embeddings")

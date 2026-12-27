@@ -1,9 +1,9 @@
-import { ReloadOutlined, SyncOutlined } from "@ant-design/icons";
+import { ExportOutlined, ReloadOutlined, SyncOutlined } from "@ant-design/icons";
 import { Alert, Button, Card, Checkbox, Empty, message, Select, Space, Spin, Table, Tag, Typography } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { fetchRecommendedBooks } from "../api/backendApi";
-import { fetchArchitectureGraph, syncArchitectureGraph } from "../api/orderApi";
+import { fetchArchitectureConsoles, fetchArchitectureGraph, syncArchitectureGraph } from "../api/orderApi";
 
 const VIEW_W = 920;
 const VIEW_H = 540;
@@ -106,6 +106,25 @@ export default function OpsGraphPanel() {
       setError(failure?.message || "无法读取 Neo4j 图谱数据");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleOpenNeo4j() {
+    try {
+      const consoles = await fetchArchitectureConsoles();
+      const neo = consoles.find((item) => item.key === "neo4j");
+      if (!neo) throw new Error("未找到 Neo4j 控制台配置");
+      if (neo.password) {
+        try {
+          await navigator.clipboard.writeText(neo.password);
+          messageApi.success("已复制 Neo4j 密码，打开后直接粘贴即可登录");
+        } catch {
+          messageApi.warning(`自动复制失败，密码为：${neo.password}`);
+        }
+      }
+      window.open(neo.url, "_blank", "noopener,noreferrer");
+    } catch (failure) {
+      messageApi.error(failure?.message || "无法获取 Neo4j 控制台地址");
     }
   }
 
@@ -303,6 +322,9 @@ export default function OpsGraphPanel() {
           <span className="ops-inline-meta">
             用户 {graph?.summary?.userCount ?? 0} · 图书 {graph?.summary?.bookCount ?? 0} · 好友边 {graph?.summary?.friendshipCount ?? 0} · 购书边 {graph?.summary?.purchaseCount ?? 0}
           </span>
+          <Button size="small" icon={<ExportOutlined />} onClick={handleOpenNeo4j}>
+            Neo4j Browser
+          </Button>
           <Button size="small" icon={<SyncOutlined />} loading={syncing} onClick={handleSync}>
             同步业务数据
           </Button>

@@ -751,9 +751,13 @@ export default function ApiSpecPanel() {
           <Button
             size="small"
             icon={<ExportOutlined />}
-            href="http://127.0.0.1:8080/swagger-ui/index.html"
-            target="_blank"
-            rel="noreferrer"
+            onClick={() => {
+              const token = normalizeBearerToken(authToken) || getToken() || "";
+              const target = token
+                ? `http://127.0.0.1:8080/swagger-auth.html#token=${encodeURIComponent(token)}`
+                : "http://127.0.0.1:8080/swagger-auth.html";
+              window.open(target, "_blank", "noopener,noreferrer");
+            }}
           >
             独立 Swagger UI
           </Button>

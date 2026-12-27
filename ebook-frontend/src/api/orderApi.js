@@ -29,6 +29,11 @@ export function fetchArchitectureOverview() {
   return fetchArchitecture("/overview");
 }
 
+/** 读取管理控制台快捷入口与连接凭证（仅管理员）。 */
+export function fetchArchitectureConsoles() {
+  return fetchArchitecture("/consoles");
+}
+
 /** 读取完整 Neo4j 用户-图书关系图谱。 */
 export function fetchArchitectureGraph() {
   return fetchArchitecture("/graph");
@@ -51,6 +56,64 @@ export async function fetchOpenApiSpec() {
     throw new Error(`无法读取接口规约（HTTP ${response.status}）`);
   }
   return response.json();
+}
+
+async function assistantAdminRequest(path, options = {}) {
+  const response = await fetch(`/assistant-api${path}`, {
+    ...options,
+    headers: {
+      "Content-Type": "application/json",
+      ...authHeaders(),
+      ...(options.headers || {}),
+    },
+  });
+  if (response.status === 401) {
+    notifyUnauthorized();
+  }
+  const body = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(body?.detail || body?.message || `请求失败（HTTP ${response.status}）`);
+  }
+  return body;
+}
+
+/** 读取 Agent 当前 LLM 配置（密钥已脱敏）。 */
+export function fetchAgentLlmConfig() {
+  return assistantAdminRequest("/api/assistant/admin/llm-config");
+}
+
+/** 热更新 Agent LLM API 配置并持久化至 ebook-agent/.env。 */
+export function updateAgentLlmConfig(payload) {
+  return assistantAdminRequest("/api/assistant/admin/llm-config", {
+    method: "PUT",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 使用草稿配置或当前配置测试 LLM API 连通性。 */
+export function testAgentLlmConfig(payload) {
+  return assistantAdminRequest("/api/assistant/admin/llm-config/test", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+/** 查询文本实时向量化服务健康状态。 */
+export function fetchEmbeddingHealth() {
+  return assistantAdminRequest("/v1/embeddings/health");
+}
+
+/** 对指定文本执行一次实时向量化探测并返回耗时与向量结果。 */
+export async function probeEmbeddingText(text) {
+  const started = performance.now();
+  const data = await assistantAdminRequest("/v1/embeddings", {
+    method: "POST",
+    body: JSON.stringify({ input: text }),
+  });
+  return {
+    ...data,
+    latencyMs: Math.round(performance.now() - started),
+  };
 }
 
 /** 按 SSE 空行分帧，保留跨网络分片的 UTF-8 字符。JWT 使用请求头发送。 */

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <title>正在打开 Swagger UI…</title>
+</head>
+<body>
+  <script>
+    (function () {
+      var hash = window.location.hash || "";
+      var match = hash.match(/token=([^&]+)/);
+      var token = match ? decodeURIComponent(match[1]).trim() : "";
+      if (token) {
+        var auth = {
+          bearerAuth: {
+            name: "bearerAuth",
+            schema: {
+              type: "http",
+              scheme: "bearer",
+              bearerFormat: "JWT"
+            },
+            value: token
+          }
+        };
+        try {
+          window.localStorage.setItem("authorized", JSON.stringify(auth));
+        } catch (e) {
+          // 忽略存储限制，直接跳转 Swagger UI。
+        }
+      } else {
+        try {
+          window.localStorage.removeItem("authorized");
+        } catch (e) {
+          // ignore
+        }
+      }
+      window.location.replace("/swagger-ui/index.html");
+    })();
+  </script>
+</body>
+</html>

@@ -1,9 +1,10 @@
 # =========================
-# Documentation (only README is tracked)
+# Documentation (track Markdown engineering docs in docs/ & READMEs)
 # =========================
 *.md
 !README.md
 !**/README.md
+!/docs/**/*.md
 
 *.pdf
 *.doc
@@ -64,17 +65,15 @@ __pycache__/
 .pytest_cache/
 .logs/
 
-# 本地 JDK 与联调产物不进入版本库或提交包。
+# =========================
+# Local runtime caches & unrelated local folders
+# =========================
 .tools/
 .local-data/
 /ebook-agent/.index/
-!requirements-docs.txt
-!/docs/assignments/**/*.md
-!/docs/assignments/**/*.txt
-!/scripts/homework/templates/*.docx
+/deliverables/
+/output/
 
-# 保留课程提交所需的依赖声明、政策、报告与实际运行日志。
+# Keep runtime dependency & knowledge-base text files
 !ebook-agent/requirements.txt
 !ebook-agent/data/policy.txt
-!/docs/assignments/**/logs/*.log
-/deliverables/

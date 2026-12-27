@@ -11,15 +11,18 @@
 from __future__ import annotations
 
 import os
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
 #: .env 的查找位置：先看包所在目录的上一级（ebook-agent/），再看当前工作目录。
 #: 两个都读，所以无论从仓库根跑还是从助手目录跑，配置都生效。
+AGENT_DOTENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 DOTENV_CANDIDATES = (
-    Path(__file__).resolve().parent.parent / ".env",
+    AGENT_DOTENV_PATH,
     Path.cwd() / ".env",
 )
+_LLM_LOCK = threading.Lock()
 
 
 def load_dotenv(paths: tuple[Path, ...] = DOTENV_CANDIDATES) -> None:
@@ -171,3 +174,103 @@ class AgentSettings:
 LLM = LLMSettings.from_env()
 TOOLS = ToolSettings.from_env()
 AGENT = AgentSettings.from_env()
+
+
+def mask_api_key(key: str) -> str:
+    """脱敏显示 API Key，避免管理接口或页面明文回显完整密钥。"""
+    clean = (key or "").strip()
+    if not clean:
+        return ""
+    if len(clean) <= 8:
+        return "****"
+    return f"{clean[:4]}****{clean[-4:]}"
+
+
+def get_llm_settings() -> LLMSettings:
+    """读取当前生效的 LLM 配置（支持运行期热更新）。"""
+    with _LLM_LOCK:
+        return LLM
+
+
+def _write_dotenv_updates(updates: dict[str, str], path: Path = AGENT_DOTENV_PATH) -> None:
+    """就地更新 .env 中指定键值，保留原有注释和其他配置项。"""
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    remaining = dict(updates)
+    new_lines: list[str] = []
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            new_lines.append(raw_line)
+            continue
+        body = stripped[len("export "):].strip() if stripped.startswith("export ") else stripped
+        key, sep, _ = body.partition("=")
+        key = key.strip()
+        if sep and key in remaining:
+            new_lines.append(f"{key}={remaining.pop(key)}")
+        else:
+            new_lines.append(raw_line)
+    if remaining:
+        if new_lines and new_lines[-1].strip() != "":
+            new_lines.append("")
+        for key, value in remaining.items():
+            new_lines.append(f"{key}={value}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+
+
+def update_llm_settings(
+    *,
+    base_url: str | None = None,
+    model: str | None = None,
+    api_key: str | None = None,
+    clear_api_key: bool = False,
+    timeout_seconds: float | None = None,
+    temperature: float | None = None,
+    persist: bool = True,
+) -> LLMSettings:
+    """校验并热更新运行期 LLM 配置，同时可选持久化到 ebook-agent/.env。"""
+    global LLM
+    with _LLM_LOCK:
+        current = LLM
+        next_base = normalize_base_url(base_url) if base_url is not None else current.base_url
+        if not (next_base.startswith("http://") or next_base.startswith("https://")):
+            raise ValueError("Base URL 必须以 http:// 或 https:// 开头")
+
+        next_model = model.strip() if model is not None else current.model
+        if not next_model:
+            raise ValueError("模型名称不能为空")
+
+        if clear_api_key:
+            next_key = ""
+        elif api_key is not None and api_key.strip() != "":
+            next_key = api_key.strip()
+        else:
+            next_key = current.api_key
+
+        next_timeout = current.timeout_seconds if timeout_seconds is None else float(timeout_seconds)
+        if not (1.0 <= next_timeout <= 300.0):
+            raise ValueError("超时时间需在 1～300 秒之间")
+
+        next_temp = current.temperature if temperature is None else float(temperature)
+        if not (0.0 <= next_temp <= 2.0):
+            raise ValueError("采样温度需在 0.0～2.0 之间")
+
+        updated = LLMSettings(
+            base_url=next_base,
+            api_key=next_key,
+            model=next_model,
+            timeout_seconds=next_timeout,
+            temperature=next_temp,
+        )
+        updates = {
+            "LLM_BASE_URL": next_base,
+            "LLM_MODEL": next_model,
+            "LLM_API_KEY": next_key,
+            "LLM_TIMEOUT_SECONDS": str(next_timeout),
+            "LLM_TEMPERATURE": str(next_temp),
+        }
+        os.environ.update(updates)
+        if persist:
+            _write_dotenv_updates(updates)
+        LLM = updated
+        return updated

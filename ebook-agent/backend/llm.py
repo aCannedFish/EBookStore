@@ -19,7 +19,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from .config import LLM, LLMSettings
+from .config import LLMSettings, get_llm_settings
 
 
 # ---------------------------------------------------------------------------
@@ -240,7 +240,7 @@ class OpenAICompatibleClient:
 
 def build_client(settings: LLMSettings | None = None) -> ChatClient:
     """按配置构造客户端。未配置 API Key 时抛出，由调用方决定是否改用替身模型。"""
-    settings = settings or LLM
+    settings = settings or get_llm_settings()
     if not settings.configured:
         raise RuntimeError(
             "未配置 LLM_API_KEY。可以设置环境变量后重试，"
